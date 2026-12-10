@@ -842,48 +842,32 @@ function generateBulkSheet() {
         return;
     }
 
-    // Build header row (indices matter!)
-    // 0: Product, 1: Entity, 2: Operation, 3: Campaign ID, 4: Ad Group ID,
-    // 5: (Portfolio ID), 6: Ad ID, 7: (Keyword ID), 8: (Product Targeting ID),
-    // 9: Campaign Name, 10: Ad Group Name, 11-15: various,
-    // 16: SKU, 17: ASIN, 18+: rest
+    // Header row: ONLY columns that exist in Amazon's bulk template. Amazon rejects the whole row with
+    // "Unbekannte Spalten" (unknown columns) if the sheet has others, e.g. Campaign Start Date / End Date / Targeting Type.
+    // Rows are built by header name, so removing or adding a column can never shift State / SKU / ASIN.
     const headers = [
-        'Product',           // 0
-        'Entity',            // 1
-        'Operation',         // 2
-        'Campaign ID',       // 3
-        'Ad Group ID',       // 4
-        'Portfolio ID',      // 5
-        'Ad ID',             // 6
-        'Keyword ID',        // 7
-        'Product Targeting ID', // 8
-        'Campaign Name (Informational only)', // 9
-        'Ad Group Name (Informational only)', // 10
-        'Campaign Start Date',  // 11
-        'Campaign End Date',    // 12
-        'Campaign Targeting Type', // 13
-        'Ad Group Default Bid', // 14
-        'State',             // 15
-        'SKU',               // 16
-        'ASIN',              // 17
+        'Product', 'Entity', 'Operation', 'Campaign ID', 'Ad Group ID', 'Portfolio ID', 'Ad ID', 'Keyword ID',
+        'Product Targeting ID', 'Campaign Name (Informational only)', 'Ad Group Name (Informational only)',
+        'Ad Group Default Bid', 'State', 'SKU', 'ASIN',
     ];
 
     const rows = [headers];
 
     selected.forEach(r => {
-        const row = new Array(18).fill('');
-        row[0] = r.product || 'Sponsored Products';
-        row[1] = 'Product Ad';
-        row[2] = 'Update';
-        row[3] = r.campaignId;
-        row[4] = r.adgroupId;
-        row[6] = r.adId;
-        row[9] = r.campaignName;
-        row[10] = r.adgroupName;
-        row[15] = 'Paused';
-        row[16] = r.sku || '';
-        row[17] = r.asin || '';
-        rows.push(row);
+        const vals = {
+            'Product': r.product || 'Sponsored Products',
+            'Entity': 'Product Ad',
+            'Operation': 'Update',
+            'Campaign ID': r.campaignId,
+            'Ad Group ID': r.adgroupId,
+            'Ad ID': r.adId,
+            'Campaign Name (Informational only)': r.campaignName,
+            'Ad Group Name (Informational only)': r.adgroupName,
+            'State': 'Paused',
+            'SKU': r.sku || '',
+            'ASIN': r.asin || '',
+        };
+        rows.push(headers.map(h => (vals[h] === undefined ? '' : vals[h])));
     });
 
     const sheetNameMap = { 'Sponsored Products': 'Sponsored Products Campaigns', 'Sponsored Brands': 'Sponsored Brands Campaigns', 'Sponsored Display': 'Sponsored Display Campaigns' };
