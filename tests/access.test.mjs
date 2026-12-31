@@ -124,3 +124,28 @@ test("nothing on the pages sells the tools any more", () => {
   assert.ok(!/nach der ersten Zahlung/.test(file("invoices.html")), "clients never pay, so do not announce a payment");
   assert.match(file("agb.html"), /Für Kunden von AdsMasters ist die Nutzung kostenlos\./);
 });
+
+// Supabase answers a second registration with the same address with a user without identities, and sends no mail.
+async function register(identities) {
+  const script = [...file("login.html").matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((s) => s.includes("signUp("));
+  const elements = {};
+  const el = (id) => (elements[id] ||= { id, style: {}, value: id.startsWith("r-pass") ? "geheim-1234" : "a@firma.de", textContent: "", innerHTML: "", className: "", disabled: false, on: {}, addEventListener(e, f) { this.on[e] = f; }, classList: { add() {}, remove() {}, toggle() {} } });
+  const query = { upsert: async () => ({}), select: () => query, eq: () => query, single: async () => ({ data: null }), maybeSingle: async () => ({ data: null }) };
+  const sb = { from: () => query, auth: { getSession: async () => ({ data: { session: null } }), getUser: async () => ({ data: { user: null } }), onAuthStateChange() {}, signUp: async () => ({ data: { user: { id: "u1", identities } }, error: null }) } };
+  const document = { getElementById: el, querySelectorAll: () => [], querySelector: () => el("q"), addEventListener() {}, body: el("body") };
+  const location = { search: "", hash: "", origin: "https://x.test", pathname: "/ppc-tools-app/login.html", href: "" };
+  const window = { supabase: { createClient: () => sb }, addEventListener() {}, location };
+  new Function("window", "document", "location", "history", script)(window, document, location, { replaceState() {} });
+  const button = Object.values(elements).find((e) => e.id === "reg-btn" && e.on.click) || Object.values(elements).find((e) => e.on.submit && /reg/.test(e.id));
+  await (button.on.click || button.on.submit)({ preventDefault() {} });
+  await flush();
+  return Object.values(elements).map((e) => `${e.textContent} ${e.innerHTML}`).join(" ");
+}
+test("registering with an address that already has an account says so, it does not promise a mail", async () => {
+  const text = await register([]);
+  assert.match(text, /bereits registriert/);
+  assert.ok(!/Konto erstellt!/.test(text));
+});
+test("a new registration asks to confirm the e-mail address", async () => {
+  assert.match(await register([{ id: "1" }]), /Konto erstellt! Bitte bestätige deine E-Mail-Adresse/);
+});

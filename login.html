@@ -158,6 +158,11 @@ document.getElementById('reg-btn').addEventListener('click', async () => {
         }
         showMsg(msg, 'error'); btn.disabled = false; btn.textContent = 'Konto erstellen'; return;
     }
+    // The address already has an account: Supabase gives no error and sends no mail, only the identities are empty.
+    if (data.user && data.user.identities && data.user.identities.length === 0) {
+        showMsg('Diese E-Mail-Adresse ist bereits registriert. Bitte melde dich über den Login-Tab an oder setze dein Passwort zurück.', 'error');
+        btn.disabled = false; btn.textContent = 'Konto erstellen'; return;
+    }
     if (data.user) {
         try { await sb.from('ppc_profiles').upsert({ user_id: data.user.id, company_name: company }); } catch(e) {}
         const { data: { session } } = await sb.auth.getSession();
