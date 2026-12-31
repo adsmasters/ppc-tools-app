@@ -34,51 +34,20 @@ if (document.body) {
         return;
     }
 
-    // Check subscription (with retry after checkout to handle webhook delay)
-    const isPostCheckout = location.search.includes('checkout=success');
-    const maxAttempts = isPostCheckout ? 20 : 1;
-    let sub = null;
+    // Who may use the tools (free for clients of AdsMasters since 30 Dec 2026). access_source:
+    //   free    had access before, keeps it for good
+    //   client  client of AdsMasters, checked again every 30 days (below)
+    //   stripe  old paid subscription, runs until its end
+    // Same rule as in the edge function activate-access, which switches the access on.
+    const { data: row } = await sb.from('ppc_subscriptions')
+        .select('plan, status, current_period_end, access_source, updated_at')
+        .eq('user_id', session.user.id)
+        .single();
+    const ended = row && row.current_period_end && new Date(row.current_period_end) < new Date();
+    const sub = row && (row.access_source === 'free' || row.status === 'active' || row.status === 'past_due' ||
+        (row.status === 'cancelled' && !ended)) ? row : null;
 
-    // Show loading screen during post-checkout polling instead of blank page
-    let loadingOverlay = null;
-    if (isPostCheckout) {
-        document.body.style.visibility = 'visible';
-        loadingOverlay = document.createElement('div');
-        loadingOverlay.style.cssText = 'position:fixed;inset:0;background:#f5f5f5;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:9999;font-family:Arial,sans-serif;';
-        loadingOverlay.innerHTML = `
-            <div style="font-size:48px;margin-bottom:20px;">✅</div>
-            <div style="font-size:22px;font-weight:700;color:#1a1a1a;margin-bottom:8px;">Zahlung erfolgreich!</div>
-            <div style="font-size:14px;color:#666;margin-bottom:32px;">Dein Abo wird aktiviert – einen Moment bitte...</div>
-            <div style="width:200px;height:4px;background:#e0e0e0;border-radius:4px;overflow:hidden;">
-                <div id="checkout-bar" style="height:100%;background:#3551FF;border-radius:4px;width:0%;transition:width 1.5s ease;"></div>
-            </div>
-        `;
-        document.body.appendChild(loadingOverlay);
-        setTimeout(() => { const b = document.getElementById('checkout-bar'); if (b) b.style.width = '90%'; }, 100);
-    }
-
-    for (let i = 0; i < maxAttempts; i++) {
-        if (i > 0) await new Promise(r => setTimeout(r, 1500));
-        const { data } = await sb.from('ppc_subscriptions')
-            .select('plan, status, current_period_end')
-            .eq('user_id', session.user.id)
-            .single();
-        // Status is the source of truth (only Stripe webhooks set it):
-        // - active / past_due (dunning): grant access regardless of current_period_end.
-        //   A stale period_end must never lock out a still-paying customer.
-        // - cancelled: grant only until the period actually ends (wind-down).
-        if (data && (data.status === 'active' || data.status === 'past_due')) {
-            sub = data; break;
-        }
-        if (data && data.status === 'cancelled') {
-            const expired = data.current_period_end && new Date(data.current_period_end) < new Date();
-            if (!expired) { sub = data; break; }
-        }
-    }
-
-    if (loadingOverlay) loadingOverlay.remove();
-
-    // No valid subscription -> pricing page
+    // No access -> access page (it checks whether this is a client)
     if (!sub) {
         location.href = 'pricing.html';
         return;
@@ -95,6 +64,18 @@ if (document.body) {
     window.ppcPlan = sub.plan;
     window.ppcSub = sub;
     document.body.style.visibility = 'visible';
+
+    // Client account: ask again after 30 days whether this is still a client. Only a clear no ends the access,
+    // a technical problem never does.
+    if (sub.access_source === 'client' && Date.now() - new Date(sub.updated_at).getTime() > 30 * 86400000) {
+        fetch(SUPABASE_URL + '/functions/v1/activate-access', {
+            method: 'POST',
+            headers: { 'Authorization': 'Bearer ' + session.access_token, 'apikey': SUPABASE_ANON_KEY },
+        })
+            .then(r => r.ok ? r.json() : null)
+            .then(d => { if (d && d.access === false) location.href = 'pricing.html'; })
+            .catch(() => {});
+    }
 
     // Append legal footer to all authenticated pages
     const footer = document.createElement('footer');
